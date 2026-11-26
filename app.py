@@ -677,10 +677,12 @@ def _get_admins() -> dict:
         return {}
 
 
+
 # ----------------------------------------------------------------------------
-# Interface
+# Interface — redesigned production overview
 # ----------------------------------------------------------------------------
-st.markdown('<div class="dash-title">📊 Dashboard OEE — Département Production</div>', unsafe_allow_html=True)
+st.markdown('<div class="dash-title">🏭 APTIV TANGER · ATELIER MOULAGE</div>', unsafe_allow_html=True)
+st.markdown('<div class="dash-subtitle">Production cockpit · OEE, machine performance & downtime</div>', unsafe_allow_html=True)
 
 if "is_admin" not in st.session_state:
     st.session_state.is_admin = False
@@ -688,7 +690,6 @@ if "is_admin" not in st.session_state:
 
 with st.sidebar:
     st.header("🔐 Espace administrateur")
-
     if not st.session_state.is_admin:
         with st.form("login_form"):
             username = st.text_input("Nom d'utilisateur")
@@ -708,29 +709,20 @@ with st.sidebar:
             st.session_state.is_admin = False
             st.session_state.admin_user = None
             st.rerun()
-
         st.divider()
         st.subheader("📤 Ajouter des fichiers")
-        new_files = st.file_uploader(
-            "Fichiers Excel journaliers (.xlsx)",
-            type=["xlsx"], accept_multiple_files=True, key="admin_uploader",
-        )
+        new_files = st.file_uploader("Fichiers Excel journaliers (.xlsx)", type=["xlsx"], accept_multiple_files=True, key="admin_uploader")
         if new_files and st.button("Enregistrer dans le stock", use_container_width=True):
             client = _get_supabase_client()
             try:
                 for f in new_files:
                     safe_name = _sanitize_filename(f.name)
-                    client.storage.from_(SUPABASE_BUCKET).upload(
-                        path=safe_name,
-                        file=f.getvalue(),
-                        file_options={"upsert": "true"},
-                    )
+                    client.storage.from_(SUPABASE_BUCKET).upload(path=safe_name, file=f.getvalue(), file_options={"upsert": "true"})
                 st.cache_data.clear()
-                st.success(f"{len(new_files)} fichier(s) ajouté(s) de façon permanente.")
+                st.success(f"{len(new_files)} fichier(s) ajouté(s).")
                 st.rerun()
             except Exception as e:
                 st.error(f"Échec de l'envoi vers Supabase : {e}")
-
         st.divider()
         st.subheader("🗑️ Fichiers stockés")
         stored = _list_stored_files()
@@ -739,367 +731,144 @@ with st.sidebar:
             if to_delete != "-" and st.button("Confirmer la suppression"):
                 try:
                     _get_supabase_client().storage.from_(SUPABASE_BUCKET).remove([to_delete])
-                    st.cache_data.clear()
-                    st.rerun()
+                    st.cache_data.clear(); st.rerun()
                 except Exception as e:
                     st.error(f"Échec de la suppression : {e}")
         else:
             st.caption("Aucun fichier stocké pour le moment.")
 
 file_names_on_disk = _list_stored_files()
-
 if not file_names_on_disk:
-    st.info("Aucune donnée disponible pour le moment. Un administrateur doit se connecter pour ajouter des fichiers.")
+    st.info("Aucune donnée disponible. Un administrateur doit ajouter les fichiers Excel.")
     st.stop()
-
 raw_log, summary, dt_legend, files, errors = load_all_data(file_names_on_disk)
-
 if errors:
-    with st.expander("⚠️ Fichiers non lus correctement"):
-        for e in errors:
-            st.write("-", e)
-
+    with st.expander("⚠️ Fichiers partiellement lus"):
+        for e in errors: st.write("-", e)
 if raw_log.empty and summary.empty:
-    st.warning("Aucune donnée exploitable trouvée pour le moment.")
-    st.stop()
+    st.warning("Aucune donnée exploitable."); st.stop()
 
-# ---- Filtres ----
+# Filters
 with st.sidebar:
-    st.header("🔎 Filtres")
-    all_dates = sorted(set(raw_log.get("Date", pd.Series(dtype=object))) |
-                       set(summary.get("Date", pd.Series(dtype=object))))
-    if not all_dates:
-        st.warning("Aucune date trouvée.")
-        st.stop()
-    selected_dates = st.multiselect("Date(s)", options=all_dates, default=all_dates)
-    selected_shifts = st.multiselect("Shift(s)", options=["A", "B", "C"], default=["A", "B", "C"])
+    st.header("🎛️ Filtres opérationnels")
+    all_dates = sorted(set(raw_log.get("Date", pd.Series(dtype=object))) | set(summary.get("Date", pd.Series(dtype=object))))
+    if not all_dates: st.warning("Aucune date trouvée."); st.stop()
+    selected_dates = st.multiselect("Période / dates", options=all_dates, default=all_dates)
+    selected_shifts = st.multiselect("Équipe / shift", options=["A", "B", "C"], default=["A", "B", "C"])
     all_cc = sorted(summary["CC"].dropna().unique()) if "CC" in summary.columns and not summary.empty else []
-    selected_cc = st.multiselect("CC (cellule)", options=all_cc, default=all_cc)
+    selected_cc = st.multiselect("Cost center", options=all_cc, default=all_cc)
 
-summary_f = summary[
-    summary["Date"].isin(selected_dates) & (summary["CC"].isin(selected_cc) if selected_cc else True)
-].copy() if not summary.empty else pd.DataFrame()
-
-machines_du_cc = set(summary_f["Machine"].unique()) if (selected_cc and not summary_f.empty) else (
-    set(summary["Machine"].unique()) if not summary.empty else set()
-)
-
-raw_log_f = raw_log[
-    raw_log["Date"].isin(selected_dates) &
-    raw_log["Shift"].isin(selected_shifts) &
-    (raw_log["Machine"].isin(machines_du_cc) if machines_du_cc else True)
-].copy() if not raw_log.empty else pd.DataFrame()
-
-if raw_log_f.empty and summary_f.empty:
-    st.warning("Aucune donnée ne correspond aux filtres sélectionnés.")
-    st.stop()
-
+summary_f = summary[summary["Date"].isin(selected_dates) & (summary["CC"].isin(selected_cc) if selected_cc else True)].copy() if not summary.empty else pd.DataFrame()
+machines_du_cc = set(summary_f["Machine"].unique()) if (selected_cc and not summary_f.empty) else (set(summary["Machine"].unique()) if not summary.empty else set())
+raw_log_f = raw_log[raw_log["Date"].isin(selected_dates) & raw_log["Shift"].isin(selected_shifts) & (raw_log["Machine"].isin(machines_du_cc) if machines_du_cc else True)].copy() if not raw_log.empty else pd.DataFrame()
+if raw_log_f.empty and summary_f.empty: st.warning("Aucune donnée correspondant aux filtres."); st.stop()
 kpis = compute_kpis(raw_log_f, summary_f)
+date_txt = f"{min(selected_dates)} → {max(selected_dates)}" if len(selected_dates)>1 else (str(selected_dates[0]) if selected_dates else "—")
+st.caption(f"Période : {date_txt}   ·   Shift(s) : {', '.join(selected_shifts) or '—'}   ·   Cost center : {', '.join(map(str,selected_cc)) if selected_cc else 'Tous'}")
 
-date_range_txt = (
-    f"{min(selected_dates)} → {max(selected_dates)}" if len(selected_dates) > 1
-    else f"{selected_dates[0]}" if selected_dates else "—"
-)
-st.markdown(
-    f'<div class="dash-subtitle">Période : {date_range_txt} · Shift(s) : {", ".join(selected_shifts) or "—"} '
-    f'· CC : {", ".join(map(str, selected_cc)) if selected_cc else "Tous"}</div>',
-    unsafe_allow_html=True,
-)
-
-# ----------------------------------------------------------------------------
-# Rangée 1 : cartes KPI (Availability / Performance / Quality / OEE)
-# ----------------------------------------------------------------------------
-k1, k2, k3, k4 = st.columns(4)
-with k1:
-    v = kpis["Availability"]
-    kpi_hero_card("Availability", fmt_pct(v),
-                   f"Fonctionnement : {kpis['Temps de Fonctionnement (h)']:.1f} h",
-                   status_label(v), status_color(v))
-with k2:
-    v = kpis["Performance"]
-    kpi_hero_card("Performance", fmt_pct(v),
-                   "Rendement vs cadence cible",
-                   status_label(v), status_color(v))
-with k3:
-    v = kpis["Quality"]
-    kpi_hero_card("Quality", fmt_pct(v),
-                   f"Yield : {kpis['Total Yield']:.0f} · Scrap : {kpis['Total Scrap']:.0f}",
-                   status_label(v), status_color(v))
-with k4:
-    v = kpis["OEE"]
-    kpi_hero_card("OEE global", fmt_pct(v),
-                   "Objectif usine : 85 %",
-                   status_label(v), status_color(v))
-
+# KPI strip
+st.markdown('<div class="section-title">Vue opérationnelle</div>', unsafe_allow_html=True)
+k1,k2,k3,k4 = st.columns(4)
+with k1: kpi_hero_card("OEE GLOBAL", fmt_pct(kpis["OEE"]), "Disponibilité × Performance × Qualité", status_label(kpis["OEE"]), status_color(kpis["OEE"]))
+with k2: kpi_hero_card("AVAILABILITY", fmt_pct(kpis["Availability"]), f"Run : {kpis['Temps de Fonctionnement (h)']:.1f} h", status_label(kpis["Availability"]), status_color(kpis["Availability"]))
+with k3: kpi_hero_card("PERFORMANCE", fmt_pct(kpis["Performance"]), "Rendement vs cycle cible", status_label(kpis["Performance"]), status_color(kpis["Performance"]))
+with k4: kpi_hero_card("QUALITY", fmt_pct(kpis["Quality"]), f"Yield : {kpis['Total Yield']:.0f} · Scrap : {kpis['Total Scrap']:.0f}", status_label(kpis["Quality"]), status_color(kpis["Quality"]))
 st.write("")
 
-# ----------------------------------------------------------------------------
-# Rangée 2 : demi-cercles (%) par catégorie d'arrêt + santé machines
-# (Availability / Performance / Quality / OEE restent uniquement en chiffres
-# dans les cartes du haut, pour éviter la double présentation.)
-# ----------------------------------------------------------------------------
-cat_pct_data = []
-if not raw_log_f.empty and not dt_legend.empty and "CodeDT_num" in dt_legend.columns:
-    raw_with_cat_g = raw_log_f.merge(
-        dt_legend[["CodeDT_num", "Categorie", "ColorHEX"]],
-        left_on="Downtime reason", right_on="CodeDT_num", how="left",
-    )
-    df_cat_g = (
-        raw_with_cat_g[raw_with_cat_g["Downtime reason"] != 0]
-        .groupby("Categorie", dropna=False)["confessed [h]"].sum()
-        .reset_index().sort_values("confessed [h]", ascending=False)
-    )
-    df_cat_g["Categorie"] = df_cat_g["Categorie"].fillna("Non catégorisé")
-    total_arret_h = df_cat_g["confessed [h]"].sum()
-    if total_arret_h > 0:
-        cat_color_map_g = (
-            raw_with_cat_g.dropna(subset=["Categorie"]).drop_duplicates(subset=["Categorie"])
-            .set_index("Categorie")["ColorHEX"].to_dict()
-        )
-        # Limité aux 4 catégories les plus importantes pour garder un affichage lisible
-        for _, row in df_cat_g.head(4).iterrows():
-            cat_pct_data.append({
-                "label": row["Categorie"],
-                "pct": row["confessed [h]"] / total_arret_h,
-                "color": cat_color_map_g.get(row["Categorie"], APTIV_BLUE),
-            })
-
-n_gauges = len(cat_pct_data)
-gauge_cols = st.columns([1] * n_gauges + [1.25]) if n_gauges > 0 else st.columns([1.25])
-
-for i, cat in enumerate(cat_pct_data):
-    gauge_cols[i].plotly_chart(
-        gauge(cat["pct"], cat["label"], cat["color"]), use_container_width=True
-    )
-if not cat_pct_data:
-    with gauge_cols[0]:
-        st.info("Aucun arrêt enregistré pour la sélection actuelle.")
-
-with gauge_cols[-1]:
+# Production trend + machine health
+st.markdown('<div class="section-title">Performance dans le temps</div>', unsafe_allow_html=True)
+left,right = st.columns([1.7,1])
+with left:
+    trend = daily_trend(raw_log_f, summary_f)
+    if not trend.empty:
+        fig_trend = go.Figure()
+        for metric in ["OEE","Availability","Performance","Quality"]:
+            if trend[metric].notna().any(): fig_trend.add_trace(go.Scatter(x=trend["Date"], y=trend[metric]*100, name=metric, mode="lines+markers"))
+        fig_trend.update_layout(yaxis_title="%", yaxis_range=[0,100], xaxis_title="", legend=dict(orientation="h",y=1.12))
+        st.plotly_chart(style_fig(fig_trend,height=310), use_container_width=True)
+    else: st.info("Pas assez de données pour afficher la tendance.")
+with right:
     render_health_block(raw_log_f)
+    st.markdown('<div class="section-title">Temps enregistré</div>',unsafe_allow_html=True)
+    st.metric("Temps de fonctionnement", f"{kpis['Temps de Fonctionnement (h)']:.1f} h")
+    st.metric("Temps d'arrêt", f"{kpis['Temps Arret Confesse (h)']:.1f} h")
 
-st.write("")
-
-# ----------------------------------------------------------------------------
-# Rangée 3 : répartition par catégorie d'arrêt + tendances OEE / Availability
-# ----------------------------------------------------------------------------
-c1, c2, c3 = st.columns(3)
-
-with c1:
-    st.markdown('<div class="section-title">Répartition par catégorie d\'arrêt</div>', unsafe_allow_html=True)
-    if not raw_log_f.empty and not dt_legend.empty and "CodeDT_num" in dt_legend.columns:
-        raw_with_cat = raw_log_f.merge(
-            dt_legend[["CodeDT_num", "Categorie", "ColorHEX"]],
-            left_on="Downtime reason", right_on="CodeDT_num", how="left",
-        )
-        df_cat = (
-            raw_with_cat[raw_with_cat["Downtime reason"] != 0]
-            .groupby("Categorie", dropna=False)["confessed [h]"].sum()
-            .reset_index().sort_values("confessed [h]", ascending=False)
-        )
-        df_cat["Categorie"] = df_cat["Categorie"].fillna("Non catégorisé")
-        if not df_cat.empty and df_cat["confessed [h]"].sum() > 0:
-            cat_color_map = (
-                raw_with_cat.dropna(subset=["Categorie"]).drop_duplicates(subset=["Categorie"])
-                .set_index("Categorie")["ColorHEX"].to_dict()
-            )
-            colors = [cat_color_map.get(cat, "#9E9E9E") for cat in df_cat["Categorie"]]
-            fig_cat = go.Figure(go.Pie(
-                labels=df_cat["Categorie"], values=df_cat["confessed [h]"], hole=0.5,
-                marker=dict(colors=colors, line=dict(color=CARD_BG, width=2)),
-                textinfo="percent", hovertemplate="<b>%{label}</b><br>%{value:.2f} h<extra></extra>",
-            ))
-            st.plotly_chart(style_fig(fig_cat, height=240, show_legend=False), use_container_width=True)
-        else:
-            st.info("Aucun arrêt enregistré pour la sélection actuelle.")
-    else:
-        st.info("Légende DT_LEGEND indisponible pour catégoriser les arrêts.")
-
-with c2:
-    st.markdown('<div class="section-title">Répartition par cause</div>', unsafe_allow_html=True)
-    if not raw_log_f.empty:
-        df_dt_top = (
-            raw_log_f[raw_log_f["Downtime reason"] != 0]
-            .groupby("Downtime reason")
-            .agg(**{"confessed [h]": ("confessed [h]", "sum"), "Downtime name": ("Downtime name", "first")})
-            .reset_index().sort_values("confessed [h]", ascending=False)
-        )
-        if not df_dt_top.empty and df_dt_top["confessed [h]"].sum() > 0:
-            if not dt_legend.empty and "CodeDT_num" in dt_legend.columns:
-                df_dt_top = df_dt_top.merge(
-                    dt_legend[["CodeDT_num", "Libelle", "ColorHEX"]],
-                    left_on="Downtime reason", right_on="CodeDT_num", how="left",
-                )
-                df_dt_top["Label"] = df_dt_top["Libelle"].fillna(df_dt_top["Downtime name"])
-                colors_cause = ["#9E9E9E" if pd.isna(c) else c for c in df_dt_top["ColorHEX"]]
-            else:
-                df_dt_top["Label"] = df_dt_top["Downtime name"]
-                colors_cause = None
-            fig_cause = go.Figure(go.Pie(
-                labels=df_dt_top["Label"], values=df_dt_top["confessed [h]"], hole=0.45,
-                marker=dict(colors=colors_cause, line=dict(color=CARD_BG, width=2)) if colors_cause else {},
-                textinfo="percent", hovertemplate="<b>%{label}</b><br>%{value:.2f} h<extra></extra>",
-            ))
-            st.plotly_chart(style_fig(fig_cause, height=240, show_legend=False), use_container_width=True)
-        else:
-            st.info("Aucun arrêt enregistré pour la sélection actuelle.")
-    else:
-        st.info("Pas de données disponibles.")
-
-with c3:
-    st.markdown('<div class="section-title">Top 10 des causes (heures)</div>', unsafe_allow_html=True)
-    if not raw_log_f.empty:
-        df_c_top = (
-            raw_log_f[raw_log_f["Downtime reason"] != 0]
-            .groupby("Downtime reason")
-            .agg(**{"confessed [h]": ("confessed [h]", "sum"), "Downtime name": ("Downtime name", "first")})
-            .reset_index().sort_values("confessed [h]", ascending=True).tail(10)
-        )
-        if not df_c_top.empty and df_c_top["confessed [h]"].sum() > 0:
-            if not dt_legend.empty and "CodeDT_num" in dt_legend.columns:
-                df_c_top = df_c_top.merge(
-                    dt_legend[["CodeDT_num", "Libelle", "ColorHEX"]],
-                    left_on="Downtime reason", right_on="CodeDT_num", how="left",
-                )
-                df_c_top["Label"] = df_c_top["Libelle"].fillna(df_c_top["Downtime name"])
-                colors_map_top = {row["Label"]: (row["ColorHEX"] if pd.notna(row["ColorHEX"]) else "#9E9E9E")
-                                   for _, row in df_c_top.iterrows()}
-            else:
-                df_c_top["Label"] = df_c_top["Downtime name"]
-                colors_map_top = None
-            fig_top = px.bar(
-                df_c_top, x="confessed [h]", y="Label", orientation="h",
-                color="Label" if colors_map_top else None,
-                color_discrete_map=colors_map_top if colors_map_top else None,
-                color_discrete_sequence=[RED] if not colors_map_top else None,
-            )
-            fig_top.update_layout(showlegend=False, xaxis_title="Heures d'arrêt", yaxis_title="")
-            fig_top.update_traces(texttemplate="%{x:.2f} h", textposition="outside")
-            st.plotly_chart(style_fig(fig_top, height=240), use_container_width=True)
-        else:
-            st.info("Aucun arrêt enregistré pour la sélection actuelle.")
-    else:
-        st.info("Pas de données disponibles.")
-
-st.write("")
-
-# ----------------------------------------------------------------------------
-# Rangée 4 : répartition des arrêts par machine (stacked bar)
-# ----------------------------------------------------------------------------
-st.markdown('<div class="section-title">Code d\'arrêt (catégorie) par machine</div>', unsafe_allow_html=True)
+# Cost-center comparison and downtime insights
+st.markdown('<div class="section-title">Analyse des arrêts</div>', unsafe_allow_html=True)
+causes_col, top_col = st.columns([1,1])
+raw_with_cat = pd.DataFrame()
 if not raw_log_f.empty and not dt_legend.empty and "CodeDT_num" in dt_legend.columns:
-    raw_with_cat_m = raw_log_f.merge(
-        dt_legend[["CodeDT_num", "Categorie", "ColorHEX"]],
-        left_on="Downtime reason", right_on="CodeDT_num", how="left",
-    )
-    raw_with_cat_m["Categorie"] = raw_with_cat_m["Categorie"].fillna("Non catégorisé")
-    only_dt = raw_with_cat_m[raw_with_cat_m["Downtime reason"] != 0]
-
-    df_mc = only_dt.groupby(["Machine", "Categorie"])["confessed [h]"].sum().reset_index()
-    if not df_mc.empty and df_mc["confessed [h]"].sum() > 0:
-        cat_color_map_m = (
-            raw_with_cat_m.dropna(subset=["Categorie"]).drop_duplicates(subset=["Categorie"])
-            .set_index("Categorie")["ColorHEX"].to_dict()
-        )
-        machine_order = df_mc.groupby("Machine")["confessed [h]"].sum().sort_values(ascending=False).index.tolist()
-        fig_m = px.bar(
-            df_mc, x="Machine", y="confessed [h]", color="Categorie",
-            category_orders={"Machine": machine_order},
-            color_discrete_map=cat_color_map_m,
-            custom_data=["Categorie"],
-        )
-        fig_m.update_layout(barmode="stack", xaxis_title="", yaxis_title="Heures d'arrêt")
-        event_m = st.plotly_chart(
-            style_fig(fig_m, height=280), use_container_width=True,
-            on_select="rerun", selection_mode="points", key="machine_cat_chart",
-        )
-
-        points = (event_m or {}).get("selection", {}).get("points", [])
-        if points:
-            p = points[0]
-            machine_sel = p.get("x")
-            cat_sel = p["customdata"][0] if p.get("customdata") else None
-            detail = only_dt[
-                (only_dt["Machine"] == machine_sel) & (only_dt["Categorie"] == cat_sel)
-            ][["Machine", "Downtime name", "Commentaire", "confessed [h]"]]
-            st.markdown(f"**Détail — Machine `{machine_sel}` / catégorie `{cat_sel}`**")
-            if not detail.empty:
-                st.dataframe(detail.sort_values("confessed [h]", ascending=False),
-                             use_container_width=True, hide_index=True)
-            else:
-                st.caption("Aucun détail trouvé pour cette sélection.")
-        else:
-            st.caption("👆 Clique sur une barre du graphique pour afficher le détail des arrêts correspondants.")
-    else:
-        st.info("Aucun arrêt enregistré pour la sélection actuelle.")
-else:
-    st.info("Légende DT_LEGEND indisponible pour catégoriser les arrêts.")
-
-# ----------------------------------------------------------------------------
-# Analyse détaillée (dépliable) : Pareto des causes + cycle time hors tolérance
-# ----------------------------------------------------------------------------
-st.markdown('<div class="section-title">⏱️ Cycle time hors tolérance</div>', unsafe_allow_html=True)
-if True:  # section toujours visible (plus de volet repliable)
-    st.markdown("**⏱️ Cycle time hors tolérance**")
-    if not summary_f.empty and "Average cycle (s)" in summary_f.columns:
-        cyc = summary_f.dropna(subset=["Average cycle (s)", "Target cycle (s)"]).copy()
-        cyc["Tolerance cycle (s)"] = cyc["Tolerance cycle (s)"].fillna(0)
-        cyc["Borne sup (s)"] = cyc["Target cycle (s)"] + cyc["Tolerance cycle (s)"]
-        cyc["Dépassement (s)"] = cyc["Average cycle (s)"] - cyc["Borne sup (s)"]
-        cyc_over = cyc[cyc["Dépassement (s)"] > 0].sort_values("Dépassement (s)", ascending=True)
-
-        if not cyc_over.empty:
-            fig = px.bar(
-                cyc_over, x="Dépassement (s)", y="Machine", orientation="h",
-                color_discrete_sequence=[RED],
-                custom_data=["Article name", "Target cycle (s)", "Tolerance cycle (s)", "Average cycle (s)", "Dépassement (s)"],
-            )
-            fig.update_traces(
-                hovertemplate=(
-                    "<b>%{y}</b><br>Article : %{customdata[0]}<br>"
-                    "Cible : %{customdata[1]:.2f} s ± %{customdata[2]:.2f} s<br>"
-                    "Moyenne mesurée : %{customdata[3]:.2f} s<br>"
-                    "Dépassement : %{x:.2f} s<extra></extra>"
-                ),
-                texttemplate="+%{x:.2f} s", textposition="outside",
-            )
-            fig.update_layout(xaxis_title="Dépassement au-delà de la tolérance (s)", yaxis_title="")
-
-            cyc_chart_col, cyc_detail_col = st.columns([2, 1])
-            with cyc_chart_col:
-                event_cyc = st.plotly_chart(
-                    style_fig(fig, height=max(220, 26 * len(cyc_over))), use_container_width=True,
-                    on_select="rerun", selection_mode="points", key="cycle_time_chart",
-                )
-            with cyc_detail_col:
-                points_cyc = (event_cyc or {}).get("selection", {}).get("points", [])
-                if points_cyc:
-                    p = points_cyc[0]
-                    machine_sel_cyc = p.get("y")
-                    row_sel = cyc_over[cyc_over["Machine"] == machine_sel_cyc]
-                    if not row_sel.empty:
-                        row_sel = row_sel.iloc[0]
-                        st.markdown(f"**Machine `{machine_sel_cyc}`**")
-                        st.write(f"Article : {row_sel.get('Article name', 'N/A')}")
-                        st.write(f"Cible : {row_sel['Target cycle (s)']:.2f} s ± {row_sel['Tolerance cycle (s)']:.2f} s")
-                        st.write(f"Moyenne mesurée : {row_sel['Average cycle (s)']:.2f} s")
-                        st.write(f"Dépassement : +{row_sel['Dépassement (s)']:.2f} s")
-                    else:
-                        st.caption("Aucun détail trouvé pour cette sélection.")
-                else:
-                    st.caption("👆 Clique sur une barre pour voir le détail ici.")
-        else:
-            st.info("Aucune machine ne dépasse son intervalle de cycle time cible pour la sélection actuelle.")
-    else:
-        st.info("Colonnes de temps de cycle non disponibles dans les fichiers chargés.")
-
-with st.expander("📄 Voir les données détaillées filtrées"):
+    raw_with_cat = raw_log_f.merge(dt_legend[["CodeDT_num","Categorie","Libelle","ColorHEX"]], left_on="Downtime reason", right_on="CodeDT_num", how="left")
+with causes_col:
+    st.markdown("**Répartition par catégorie**")
+    if not raw_with_cat.empty:
+        dc = raw_with_cat[raw_with_cat["Downtime reason"]!=0].groupby("Categorie",dropna=False)["confessed [h]"].sum().reset_index().sort_values("confessed [h]",ascending=False)
+        dc["Categorie"] = dc["Categorie"].fillna("Non catégorisé")
+        if not dc.empty and dc["confessed [h]"].sum()>0:
+            cmap = raw_with_cat.dropna(subset=["Categorie"]).drop_duplicates("Categorie").set_index("Categorie")["ColorHEX"].to_dict()
+            figdc=go.Figure(go.Pie(labels=dc["Categorie"],values=dc["confessed [h]"],hole=.55,marker=dict(colors=[cmap.get(x,APTIV_BLUE) for x in dc["Categorie"]]),hovertemplate="<b>%{label}</b><br>%{value:.2f} h<extra></extra>"))
+            st.plotly_chart(style_fig(figdc,height=300),use_container_width=True)
+        else: st.info("Aucun arrêt à catégoriser pour la sélection.")
+    else: st.info("Légende des arrêts indisponible.")
+with top_col:
+    st.markdown("**Principales causes de downtime**")
     if not raw_log_f.empty:
-        st.write("**RAW_LOG**")
-        st.dataframe(raw_log_f, use_container_width=True)
-    if not summary_f.empty:
-        st.write("**SUMMARY**")
-        st.dataframe(summary_f, use_container_width=True)
-    if not dt_legend.empty:
-        st.write("**DT_LEGEND**")
-        st.dataframe(dt_legend, use_container_width=True)
+        dtop=raw_log_f[raw_log_f["Downtime reason"]!=0].groupby("Downtime reason").agg(hours=("confessed [h]","sum"),name=("Downtime name","first")).reset_index().sort_values("hours",ascending=False).head(8)
+        if not dtop.empty and dtop["hours"].sum()>0:
+            if not dt_legend.empty and "CodeDT_num" in dt_legend.columns:
+                dtop=dtop.merge(dt_legend[["CodeDT_num","Libelle"]],left_on="Downtime reason",right_on="CodeDT_num",how="left"); dtop["Label"]=dtop["Libelle"].fillna(dtop["name"])
+            else: dtop["Label"]=dtop["name"]
+            figtop=px.bar(dtop,x="hours",y="Label",orientation="h",text="hours")
+            figtop.update_traces(texttemplate="%{x:.1f} h",textposition="outside")
+            figtop.update_layout(yaxis_title="",xaxis_title="Downtime (h)")
+            st.plotly_chart(style_fig(figtop,height=300),use_container_width=True)
+        else: st.info("Aucune cause de downtime pour la sélection.")
+    else: st.info("Pas de journal d'arrêt.")
+
+# Machine comparison
+st.markdown("<div class=\"section-title\">Machines · Comparaison & points d\"attention</div>", unsafe_allow_html=True)
+mc1,mc2=st.columns([1.4,1])
+with mc1:
+    if not raw_log_f.empty:
+        gm=raw_log_f.groupby("Machine").agg(run=("run [h]","sum"),stop=("confessed [h]","sum")).reset_index()
+        gm["Availability"] = gm["run"]/(gm["run"]+gm["stop"]).replace(0,float("nan"))
+        gm=gm.sort_values("Availability",ascending=True)
+        figm=px.bar(gm,x="Availability",y="Machine",orientation="h",color="Availability",color_continuous_scale=[RED,ORANGE,GREEN])
+        figm.update_layout(xaxis_title="Availability",xaxis_tickformat=".0%",yaxis_title="",coloraxis_showscale=False)
+        st.plotly_chart(style_fig(figm,height=max(300,25*len(gm))),use_container_width=True)
+    else: st.info("Pas de données machine.")
+with mc2:
+    st.markdown("**Machines les plus impactées**")
+    if not raw_log_f.empty:
+        worst=raw_log_f.groupby("Machine")["confessed [h]"].sum().sort_values(ascending=False).head(5)
+        st.dataframe(worst.rename("Downtime (h)").reset_index(),use_container_width=True,hide_index=True)
+    st.markdown("**Cycle time au-delà de la tolérance**")
+    if not summary_f.empty and "Average cycle (s)" in summary_f.columns:
+        cyc=summary_f.dropna(subset=["Average cycle (s)","Target cycle (s)"]).copy()
+        cyc["Tolerance cycle (s)"]=cyc["Tolerance cycle (s)"].fillna(0); cyc["Upper"] = cyc["Target cycle (s)"]+cyc["Tolerance cycle (s"]; cyc["Excess"] = cyc["Average cycle (s)"]-cyc["Upper"]
+        cyc=cyc[cyc["Excess"]>0].sort_values("Excess",ascending=False)
+        if not cyc.empty: st.dataframe(cyc[["Machine","Article name","Target cycle (s)","Average cycle (s)","Excess"]],use_container_width=True,hide_index=True)
+        else: st.success("Aucun dépassement de cycle time dans les données filtrées.")
+    else: st.caption("Cycle-time data unavailable.")
+
+# Click-to-inspect downtime category per machine, and detailed data
+if not raw_with_cat.empty:
+    st.markdown('<div class="section-title">Détail des arrêts par machine & catégorie</div>',unsafe_allow_html=True)
+    only_dt=raw_with_cat[raw_with_cat["Downtime reason"]!=0]
+    df_mc=only_dt.groupby(["Machine","Categorie"])["confessed [h]"].sum().reset_index()
+    if not df_mc.empty:
+        color_map=raw_with_cat.dropna(subset=["Categorie"]).drop_duplicates("Categorie").set_index("Categorie")["ColorHEX"].to_dict()
+        figx=px.bar(df_mc,x="Machine",y="confessed [h]",color="Categorie",color_discrete_map=color_map)
+        figx.update_layout(barmode="stack",xaxis_title="",yaxis_title="Downtime (h)")
+        event=st.plotly_chart(style_fig(figx,height=330),use_container_width=True,on_select="rerun",selection_mode="points",key="machine_category_redesign")
+        points=(event or {}).get("selection",{}).get("points",[])
+        if points:
+            point=points[0]; mach=point.get("x"); cat=point.get("customdata",[None])[0] if point.get("customdata") else point.get("legendgroup")
+            detail=only_dt[only_dt["Machine"]==mach]
+            if cat is not None and "Categorie" in detail.columns: detail=detail[detail["Categorie"]==cat]
+            st.dataframe(detail[[c for c in ["Machine","Downtime name","Libelle","Commentaire","confessed [h]","Start","End"] if c in detail.columns]].sort_values("confessed [h]",ascending=False),use_container_width=True,hide_index=True)
+
+with st.expander("📋 Données brutes et résumé filtrés"):
+    if not raw_log_f.empty: st.markdown("**Journal de downtime**"); st.dataframe(raw_log_f,use_container_width=True,hide_index=True)
+    if not summary_f.empty: st.markdown("**Résumé production**"); st.dataframe(summary_f,use_container_width=True,hide_index=True)
+    if not dt_legend.empty: st.markdown("**Légende DT**"); st.dataframe(dt_legend,use_container_width=True,hide_index=True)
