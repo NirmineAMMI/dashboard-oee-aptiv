@@ -845,7 +845,7 @@ with mc2:
     st.markdown("**Cycle time au-delà de la tolérance**")
     if not summary_f.empty and "Average cycle (s)" in summary_f.columns:
         cyc=summary_f.dropna(subset=["Average cycle (s)","Target cycle (s)"]).copy()
-        cyc["Tolerance cycle (s)"]=cyc["Tolerance cycle (s)"].fillna(0); cyc["Upper"] = cyc["Target cycle (s)"]+cyc["Tolerance cycle (s"]; cyc["Excess"] = cyc["Average cycle (s)"]-cyc["Upper"]
+        cyc["Tolerance cycle (s)"]=cyc["Tolerance cycle (s)"].fillna(0); cyc["Upper"] = cyc["Target cycle (s)"]+cyc["Tolerance cycle (s)"]; cyc["Excess"] = cyc["Average cycle (s)"]-cyc["Upper"]
         cyc=cyc[cyc["Excess"]>0].sort_values("Excess",ascending=False)
         if not cyc.empty: st.dataframe(cyc[["Machine","Article name","Target cycle (s)","Average cycle (s)","Excess"]],use_container_width=True,hide_index=True)
         else: st.success("Aucun dépassement de cycle time dans les données filtrées.")
